@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f6f1dc"><title>Saffron Frontier • Idle RPG</title><link rel="stylesheet" href="style.css"></head>
+<body><div id="game">
+<header class="topbar"><div class="brand"><div class="crest">✧</div><div><strong>SAFFRON</strong><small>F R O N T I E R</small></div></div><div class="wallet"><span title="Silver"><i class="coin">●</i> <b id="silver">0</b></span><span title="Crafting ore"><i class="item-ico ore"></i> <b id="ore">0</b></span><button class="square" id="settings" aria-label="Settings">⚙</button></div></header>
+<div class="shell">
+<aside class="leftcol"><div id="profile" class="panel"></div><div id="contract" class="panel"></div><div id="zoneList" class="panel desktop-only"></div></aside>
+<main class="main"><div id="hunt" class="view">
+<div class="location"><div><div class="crumb">THE FRONTIER / REGION I</div><h1 id="zoneTitle">Willowvale Meadows</h1><span id="zoneSub">Recommended Lv. 1–5</span></div><button class="outline" onclick="show('map')">⌖ Map</button></div>
+<div class="battle" id="battle"><div class="world-bg"></div><div class="sunlight"></div>
+<div class="world-top"><div class="live"><b id="autoDot"></b><span id="autoText">AUTO HUNT</span></div><div class="wave"><span>HUNT</span> <b id="wave">01</b></div></div>
+<div class="world-object enemy e1" id="enemy0"><div class="nameplate"><span id="enemyName0">Wild Boar</span><small>Lv. 1</small></div><div class="sprite boar"></div><div class="hp"><i></i></div></div>
+<div class="world-object enemy e2" id="enemy1"><div class="nameplate"><span>Grey Wolf</span><small>Lv. 2</small></div><div class="sprite wolf"></div><div class="hp"><i></i></div></div>
+<div class="world-object enemy e3" id="enemy2"><div class="nameplate"><span>Wild Boar</span><small>Lv. 1</small></div><div class="sprite boar"></div><div class="hp"><i></i></div></div>
+<div class="world-object player"><div class="nameplate you"><span id="heroName">Wayfarer</span><small id="heroLevel">Lv. 1</small></div><div id="playerSprite" class="sprite warrior"></div><div class="hp hero"><i id="heroHp"></i></div></div>
+<div class="world-object scout"><div class="nameplate ally"><span>Scout</span><small>NPC</small></div><div class="sprite deadeye"></div></div>
+<div id="effects"></div><button class="battle-tap" id="attack" title="Strike selected target">⚔</button>
+<div class="world-bottom"><div class="field-stat"><b id="killCount">0</b><span>DEFEATED</span></div><div class="field-stat"><b id="dps">0</b><span>DMG / SEC</span></div><div class="field-stat"><b id="lootCount">0</b><span>LOOT FOUND</span></div></div></div>
+<div class="combat-panel"><div class="battle-progress"><div><span>Experience</span><b id="xpLabel"></b></div><div class="progress"><i id="xpBar"></i></div></div><div class="skills-row"><div id="skillButtons" class="skill-buttons"></div><button id="autoBtn" class="primary auto-button">Ⅱ Pause hunt<small>AFK enabled</small></button></div><div class="under-combat"><span>◷ Offline hunt up to 8h</span><button onclick="show('skills')">Train skills ›</button></div></div>
+<div class="mobile-loot" id="mobileLoot"></div>
+</div><div id="page" class="view hidden"></div></main>
+<aside class="rightcol"><div class="panel loot-panel"><div class="panel-title"><h2>Loot trail</h2><span class="tag green">LIVE</span></div><div id="lootLog"></div><button class="outline full" onclick="show('bag')">Open satchel</button></div><div class="panel"><div class="panel-title"><h2>Expedition</h2></div><div id="expedition"></div></div><div class="panel"><div class="panel-title"><h2>Training party</h2></div><div class="party"><span class="portrait deadeye"></span><div><b>Rafiq</b><small>Deadeye • NPC scout</small></div><span class="tag green">Active</span></div><p class="subtext">Practice alongside an NPC companion. Live multiplayer is not enabled in this prototype.</p></div></aside>
+</div>
+<nav class="nav">
+<button data-page="hunt" class="active"><span>⚔</span> Hunt</button><button data-page="bag"><i class="item-ico satchel"></i> Gear</button><button data-page="skills"><span>➶</span> Skills</button><button data-page="forge"><span>⚒</span> Forge</button><button data-page="town"><span>⌂</span> Town</button>
+</nav>
+</div><div id="modal" class="modal hidden"><div class="dialog" id="dialog"></div></div><div id="toast" role="status"></div><script src="game.js"></script></body></html>
