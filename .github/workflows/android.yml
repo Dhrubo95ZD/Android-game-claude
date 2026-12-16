@@ -12,7 +12,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: saffron-frontier-release
+  group: saffron-frontier-online-release
   cancel-in-progress: false
 
 jobs:
@@ -46,21 +46,22 @@ jobs:
       - name: Verify APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk publish/Saffron-Frontier.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk publish/Saffron-Frontier-Online.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Saffron-Frontier-APK
-          path: publish/Saffron-Frontier.apk
+          name: Saffron-Frontier-Online-APK
+          path: publish/Saffron-Frontier-Online.apk
           if-no-files-found: error
       - name: Publish game content
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view live --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create live --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Saffron Frontier live game updates" --notes "Game content is fetched automatically by the Android app."
+          if ! gh release view online-live --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create online-live --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Saffron Frontier Online live game updates" --notes "Game content is fetched automatically by the Android app."
           fi
-          gh release upload live "publish/game-$GITHUB_SHA.html" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release upload live publish/manifest.json --repo "$GITHUB_REPOSITORY" --clobber
-          if ! gh release view android-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create android-preview publish/Saffron-Frontier.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Saffron Frontier Android preview" --notes "Install once. Game content updates automatically from the live release upon relaunch. This is a debug-signed preview build, not production signing."
+          gh release upload online-live "publish/game-$GITHUB_SHA.html" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload online-live publish/manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+          if ! gh release view online-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create online-preview publish/Saffron-Frontier-Online.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Saffron Frontier Online Android preview" --notes "Install once. Game content updates automatically from the live release upon relaunch. This is a debug-signed preview build, not production signing."
           fi
+

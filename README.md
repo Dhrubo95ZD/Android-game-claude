@@ -1,25 +1,11 @@
-# Saffron Frontier
+# Saffron Frontier Online
+Original mobile-first AFK RPG with three permanent classes and a bright isometric anime environment. Modestly dressed male characters, concealed faces, physical combat, no music or magic.
 
-Original mobile-first anime AFK RPG. Warrior, Assassin and Deadeye, physical combat, stylized concealed male characters, no music or magic. This is a local offline RPG prototype; multiplayer services are not yet implemented.
+## Preview
+The Android app uses an isolated WebView, bundled sprites, native HTTPS RPC bridge, and device-local guest credential. Opening/resuming checks the online-live release; verified game-content updates apply on next cold launch. Native changes require a new APK. This is a debug-signed preview, not a production signing setup; guest credentials are lost if app data is cleared or the app is uninstalled.
 
-## Android preview
-
-GitHub Actions builds the first installable APK and publishes it under Releases → Saffron Frontier Android preview. Download Saffron-Frontier.apk. Android may ask you to allow installation from the browser or file manager.
-
-The APK includes the entire current game, works offline, and checks the public live release for newer content whenever the app resumes. Verified game content is cached in the app's private files and takes effect on the next full app launch, without reinstalling the APK. It uses the same WebView origin so local progress is retained. A failed update preserves the previous version. Native/Android wrapper changes need a new APK signed with the same production key; this debug preview is not suitable for a permanent native upgrade chain.
-
-## Local browser
-
-Open web/index.html in a browser (or serve the web folder). The files work without a backend.
+## Backend
+The dedicated Supabase database is in London. Apply backend/schema.sql for a fresh database. The server manages elapsed hunt rewards up to 24 hours, class choice, loot, equipment, salvage, enhancement, talents, zone access, private dungeon progress and player presence. Nearby players use real presence and the shared world boss has server-side HP. Normal hunt mobs and personal dungeon combat are visual simulations of server-calculated progression, not a shared authoritative multiplayer arena. Affixes, training, matching sets and unique traits affect server hunt efficiency and loot chance; individual combat damage effects are approximated in the elapsed-time simulation. Guest accounts can later be linked to Google via the nullable auth_user field; no Google OAuth configured yet.
 
 ## Build
-
-With Android SDK 35, Java 17 and Gradle 8.10.2, run:
-```sh
-python3 scripts/bundle.py
-gradle -p android :app:assembleDebug
-```
-
-Commit updates to web/, android/, scripts/ or the Android workflow on main. The workflow checks JavaScript syntax, bundles the complete game, verifies APK signing, and publishes content atomically by uploading the versioned game bundle before the new checksum manifest.
-
-For production native releases establish a private signing key with secure backups and use the signingConfigs.release environment variables in android/app/build.gradle. Never commit keystore files or signing credentials.
+Run node --check web/game.js and python3 scripts/bundle.py. Android build requires JDK 17, Gradle 8.10.2, Android SDK 35. GitHub Actions builds the debug APK, checks its signing and publishes game bundles. 

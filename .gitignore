@@ -1,8 +1,4 @@
-android/.gradle/
-android/local.properties
-android/**/build/
-android/app/src/main/assets/game.html
 publish/
-*.jks
-*.keystore
-*.apk
+android/.gradle/
+android/app/build/
+android/app/src/main/assets/game.html

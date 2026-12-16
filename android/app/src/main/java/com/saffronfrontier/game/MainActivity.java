@@ -5,6 +5,10 @@ import android.os.Bundle;
 import android.os.Build;
 import android.util.AtomicFile;
 import android.webkit.WebView;
+import android.webkit.JavascriptInterface;
+import java.security.SecureRandom;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import android.webkit.WebViewClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -21,9 +25,13 @@ import java.security.MessageDigest;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final String ORIGIN = "https://saffron-frontier.local/";
-    private static final String FEED = "https://github.com/Dhrubo95ZD/Android-game-claude/releases/download/live/";
+    private static final String ORIGIN = "https://saffron-online.local/";
+    private static final String FEED = "https://github.com/Dhrubo95ZD/Android-game-claude/releases/download/online-live/";
     private static final int MAX_BUNDLE = 30 * 1024 * 1024;
+    private static final String RPC = "https://uauudiuhhtpaliatvjtw.supabase.co/rest/v1/rpc/frontier_game";
+    private static final String API_KEY = "sb_publishable_1rccDXhmSyAwOff0is63EQ_9pUQnF6l";
+    private final ExecutorService requests = Executors.newSingleThreadExecutor();
+    private String guestToken;
     private WebView web;
     private AtomicFile cached;
     private volatile boolean checking;
@@ -45,6 +53,16 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setBlockNetworkLoads(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        guestToken = getPreferences(MODE_PRIVATE).getString("guest_token", "");
+        if (!guestToken.matches("[0-9a-f]{64}")) {
+            byte[] identity = new byte[32];
+            new SecureRandom().nextBytes(identity);
+            StringBuilder hex = new StringBuilder();
+            for(byte x:identity)hex.append(String.format(java.util.Locale.ROOT,"%02x",x&255));
+            guestToken=hex.toString();
+            getPreferences(MODE_PRIVATE).edit().putString("guest_token",guestToken).commit();
+        }
+        web.addJavascriptInterface(new FrontierBridge(), "NativeFrontier");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
             @Override public boolean shouldOverrideUrlLoading(WebView v, String u) { return true; }
@@ -74,15 +92,46 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         if (web != null) {
-            web.evaluateJavascript("try{save()}catch(e){}",null);
             web.onPause();
         }
         super.onPause();
     }
     @Override protected void onDestroy() {
         closed=true;
+        requests.shutdownNow();
         if(web!=null)web.destroy();
         super.onDestroy();
+    }
+    public final class FrontierBridge {
+        @JavascriptInterface public void rpc(String id,String action,String payload) {
+            if(closed || id==null || !id.matches("[0-9]{1,12}") || action==null || !action.matches("[a-z_]{1,24}") || payload==null || payload.length()>8192)return;
+            requests.execute(() -> {
+                JSONObject response=new JSONObject();
+                HttpURLConnection c=null;
+                try {
+                    JSONObject body=new JSONObject();
+                    body.put("action",action);body.put("payload",new JSONObject(payload));body.put("device_token",guestToken);
+                    c=(HttpURLConnection)new URL(RPC).openConnection();
+                    c.setInstanceFollowRedirects(false);c.setConnectTimeout(9000);c.setReadTimeout(14000);
+                    c.setRequestMethod("POST");c.setDoOutput(true);
+                    c.setRequestProperty("apikey",API_KEY);c.setRequestProperty("Content-Type","application/json");
+                    byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
+                    c.setFixedLengthStreamingMode(bytes.length);
+                    try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+                    int code=c.getResponseCode();
+                    try(InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream()) {
+                        if(in==null)throw new IOException("Realm unavailable ("+code+")");
+                        JSONObject result=new JSONObject(new String(readBounded(in,5*1024*1024),StandardCharsets.UTF_8));
+                        if(code>=200&&code<300)response.put("data",result);
+                        else response.put("error",result.optString("message","Realm request failed"));
+                    }
+                } catch(Exception e) {
+                    try{response.put("error","Realm connection failed. Try again.");}catch(Exception ignored){}
+                } finally {if(c!=null)c.disconnect();}
+                String js="window.frontierResponse("+JSONObject.quote(id)+","+response.toString()+")";
+                runOnUiThread(()->{if(!closed&&web!=null)web.evaluateJavascript(js,null);});
+            });
+        }
     }
     private void render(byte[] bytes) {
         web.loadDataWithBaseURL(ORIGIN,new String(bytes,StandardCharsets.UTF_8),"text/html","UTF-8",ORIGIN);
