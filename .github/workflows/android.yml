@@ -31,6 +31,8 @@ jobs:
         run: |
           node --check web/game.js
           python3 scripts/bundle.py "$GITHUB_SHA"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Install Android platform
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build test APK
