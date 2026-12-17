@@ -22,3 +22,24 @@
 .paperdoll .character-preview{display:flex;align-items:center;justify-content:center;background:#e6ecd6}
 .portrait-sprite{width:100%;aspect-ratio:1;background:url('assets/armed.webp') 0 0/400% 300% no-repeat}
 .portrait-sprite.elite-preview{background-image:url('assets/armed-elite.webp')}
+
+/* V4 rare equipment and social realm */
+.rarity6{background:#f7e2ef;border-color:#bb5f99!important;color:#9b356f}
+.rarity7{background:#d9f3ed;border-color:#219e94!important;color:#15766f;box-shadow:inset 0 0 10px #35bdb030}
+.rarity6 .item-name,.rarity7 .item-name{color:inherit}
+.social-tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.social-tabs .active,.npc-card.active{background:#e0eedc;border-color:#4e8b65}
+.npc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.npc-card{display:flex;flex-direction:column;align-items:center;gap:4px;background:#f5f1df;border:1px solid var(--line);border-radius:10px;padding:8px;color:var(--ink)}
+.npc-card small{font-size:11px;color:var(--muted)}
+.npc-portrait{width:82px;height:82px;background:url('assets/armed.webp') 0 0/400% 300% no-repeat}
+.ai-tag{font-size:9px;color:#397366;border:1px solid #8fbb9c;background:#e4f0df;border-radius:8px;padding:2px 5px;font-weight:800}
+.chat-history{max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:10px;margin:10px 0}
+.chat-line{padding:10px;background:#f1efdf;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;max-width:88%}
+.chat-line.mine{align-self:flex-end;background:#dcebdd}
+.chat-line b{font-size:12px}.chat-line p{margin:5px 0 0;font-size:13px}
+.chat-compose{display:flex;gap:7px;align-items:center}
+.chat-compose input{min-width:0;flex:1;width:100%;padding:10px;border:1px solid var(--line);background:#fffdf4;border-radius:9px;color:var(--ink)}
+@media(max-width:600px){.nav{gap:1px}.nav button{font-size:10px;padding-inline:0}.nav span{font-size:23px}}
+
+.portrait-sprite.master-preview{background-image:url('assets/masterwork.webp')}
