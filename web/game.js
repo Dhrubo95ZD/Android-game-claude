@@ -20,7 +20,30 @@ const classCards=()=>{$('classCards').innerHTML=Object.entries(classes).map(([id
 function choose(c){selectedClass=c;classCards()}
 async function init(){try{$('retry').hidden=true;$('connection').textContent='Connecting to the realm…';const s=await api('sync');online=true;if(s.needs_character){$('connection').textContent='Realm online · Create your adventurer';$('creation').hidden=false;classCards()}else{state=s;launch()}}catch(e){$('connection').textContent='Connection unavailable: '+e.message;$('retry').hidden=false;online=false}}
 $('retry').onclick=init;
-$('createCharacter').onclick=async()=>{const name=$('heroName').value.trim();if(!/^[A-Za-z0-9 _-]{3,18}$/.test(name)){toast('Enter a name with 3–18 letters or numbers');return}if(!confirm('Create '+name+' as a '+classes[selectedClass].name+'? Your class cannot be changed.'))return;$('createCharacter').disabled=true;try{state=await api('create',{name,class:selectedClass});if(state.needs_character)throw Error('Character creation did not complete');launch()}catch(e){toast(e.message.includes('unique')?'That name is already taken.':e.message)}finally{$('createCharacter').disabled=false}};
+let creationInProgress=false,creationSelection=null;
+function creationStatus(message){$('connection').textContent=message}
+$('createCharacter').onclick=()=>{
+  if(creationInProgress)return;
+  const name=$('heroName').value.trim();
+  if(!/^[A-Za-z0-9 _-]{3,18}$/.test(name)){creationStatus('Enter a valid character name (3–18 letters, numbers, spaces, underscores or hyphens).');return}
+  creationSelection={name,class:selectedClass};
+  dialog('<h2>Confirm your adventurer</h2><p>Create <b>'+esc(name)+'</b> as a <b>'+classes[selectedClass].name+'</b>?</p><p class="note muted">Your class is permanent for this character.</p><div class="gear-actions"><button class="secondary" onclick="closeModal()">Go back</button><button class="primary" id="confirmCharacter" onclick="submitCharacter()">Create character</button></div>');
+};
+async function submitCharacter(){
+  if(creationInProgress||!creationSelection)return;
+  const selection=creationSelection;creationInProgress=true;closeModal();
+  $('createCharacter').disabled=true;$('createCharacter').textContent='Creating character…';creationStatus('Creating your adventurer…');
+  try{
+    const result=await api('create',selection);
+    if(!result||result.needs_character||!result.class)throw Error('Character creation did not complete. Please try again.');
+    state=result;launch();
+  }catch(e){
+    const message=String(e.message||e);
+    creationStatus(/unique|duplicate/i.test(message)?'That character name is already taken. Choose a different name.':message);
+    toast($('connection').textContent);
+  }finally{creationInProgress=false;creationSelection=null;$('createCharacter').disabled=false;$('createCharacter').textContent='Enter the frontier'}
+}
+
 function launch(){$('onboarding').hidden=true;$('app').hidden=false;online=true;render();initCanvas();navigate('hunt');}
 async function command(action,payload={},msg=''){if(!state)return;if(busy){if(action==="sync")return;return new Promise(resolve=>setTimeout(()=>resolve(command(action,payload,msg)),150));}busy=true;try{const old=state;const next=await api(action,{...payload,x:hero.x,y:hero.y});if(next.needs_character)throw Error('Guest account not found');state=next;online=true;
 if(old.zone!==state.zone||old.dungeon!==state.dungeon&&(!old.dungeon||!state.dungeon))resetWorld();
