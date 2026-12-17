@@ -9,3 +9,7 @@ The dedicated Supabase database is in London. Apply backend/schema.sql for a fre
 
 ## Build
 Run node --check web/game.js and python3 scripts/bundle.py. Android build requires JDK 17, Gradle 8.10.2, Android SDK 35. GitHub Actions builds the debug APK, checks its signing and publishes game bundles. 
+
+
+## V3 — Camp and combat update
+Practical field belts and utility pouches replace jewelry slots. Legacy items convert on their owner's next RPC, preserving item IDs, rarity, rolls, enhancements and locks; collisions preserve the displaced item in the bag. The camp offers repeatable hunt contracts and slot-targeted smithing with guaranteed rarity. The renderer uses armed character sheets, six-frame enemy locomotion, class-specific physical impact effects, interpolated peer movement, cached background/labels and capped device-pixel rendering. Mobile bottom navigation reserves 48 CSS pixels for Android system controls. Frame rate and safe-area behavior still require testing on real devices.

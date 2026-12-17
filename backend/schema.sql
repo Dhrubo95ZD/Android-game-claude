@@ -28,7 +28,7 @@ insert into frontier_private.bosses(zone,hp,max_hp) values(0,900,900),(1,2200,22
 create or replace function frontier_private.roll_item(c text, lv int, rarity_override int default null, slot_override text default null)
 returns jsonb language plpgsql volatile set search_path='' as $$
 declare
- slots text[]:=array['weapon','offhand','helmet','chest','legs','boots','gloves','ring','amulet'];
+ slots text[]:=array['weapon','offhand','helmet','chest','legs','boots','gloves','pouch','belt'];
  rr float:=random(); r int; sl text; tier int; base int; score int; aff jsonb:='[]'; attr text; val int; i int; n int;
  names text[]:=array['Worn','Fine','Veteran','Exquisite','Renowned','Heirloom'];
  attrs text[]:=array['Attack','Armor','Critical chance','Attack speed','Stamina','Armor penetration','Loot find','Critical damage','Block','Accuracy','Recovery','Bleed damage'];
@@ -38,8 +38,8 @@ begin
  sl:=coalesce(slot_override,slots[1+floor(random()*array_length(slots,1))::int]);
  tier:=least(9,1+floor((lv-1)/7.0)::int);
  base:=greatest(1,round((4+lv*1.9)*(1+r*.20)*(0.88+random()*.24))::int);
- icon:=case sl when 'weapon' then case c when 'warrior' then 'sword' when 'assassin' then 'dagger' else 'bow' end when 'offhand' then 'shield' when 'helmet' then 'helmet' when 'boots' then 'boots' when 'ring' then 'ring' when 'amulet' then 'ring' else 'armor' end;
- bname:=case sl when 'weapon' then case c when 'warrior' then 'Saber' when 'assassin' then 'Twin Blades' else 'Longbow' end when 'offhand' then case c when 'warrior' then 'Shield' when 'assassin' then 'Parrying Guard' else 'Quiver' end when 'helmet' then 'Helm' when 'chest' then 'Coat' when 'legs' then 'Greaves' when 'boots' then 'Boots' when 'gloves' then 'Gloves' when 'ring' then 'Band' else 'Pendant' end;
+ icon:=case sl when 'weapon' then case c when 'warrior' then 'sword' when 'assassin' then 'dagger' else 'bow' end when 'offhand' then case c when 'warrior' then 'shield' when 'assassin' then 'dagger' else 'bow' end when 'helmet' then 'helmet' when 'boots' then 'boots' when 'pouch' then 'pouch' when 'belt' then 'belt' else 'armor' end;
+ bname:=case sl when 'weapon' then case c when 'warrior' then 'Saber' when 'assassin' then 'Twin Blades' else 'Longbow' end when 'offhand' then case c when 'warrior' then 'Shield' when 'assassin' then 'Parrying Guard' else 'Quiver' end when 'helmet' then 'Helm' when 'chest' then 'Coat' when 'legs' then 'Greaves' when 'boots' then 'Boots' when 'gloves' then 'Gloves' when 'pouch' then 'Utility Pouch' else 'Field Belt' end;
  count_aff:=least(6,r+1);
  score:=base*2;
  for i in 1..count_aff loop
@@ -78,12 +78,36 @@ begin
  end if;
  return s||jsonb_build_object('gear',gear,'bag',bag,'ore',mats,'last_salvaged',salvaged);
 end $$;
+-- Convert jewelry into practical equipment, preserving all item IDs, rolls, rarity and upgrades.
+create or replace function frontier_private.convert_equipment(i jsonb)
+returns jsonb language sql immutable set search_path='' as $$
+ select case i->>'slot' when 'amulet' then i||jsonb_build_object('slot','belt','icon','belt','name',replace(i->>'name','Pendant','Field Belt'))
+ when 'ring' then i||jsonb_build_object('slot','pouch','icon','pouch','name',replace(i->>'name','Band','Utility Pouch'))
+ else i end
+$$;
+create or replace function frontier_private.convert_inventory(s jsonb)
+returns jsonb language plpgsql immutable set search_path='' as $$
+declare gear jsonb:=s->'gear'; bag jsonb; logs jsonb; i jsonb; legacy text; replacement text;
+begin
+ if not (gear ?| array['amulet','ring'] or s->'bag' @> '[{"slot":"amulet"}]' or s->'bag' @> '[{"slot":"ring"}]' or s->'logs' @> '[{"slot":"amulet"}]' or s->'logs' @> '[{"slot":"ring"}]') then return s;end if;
+ select coalesce(jsonb_agg(frontier_private.convert_equipment(value) order by ord),'[]'::jsonb) into bag from jsonb_array_elements(s->'bag') with ordinality a(value,ord);
+ select coalesce(jsonb_agg(frontier_private.convert_equipment(value) order by ord),'[]'::jsonb) into logs from jsonb_array_elements(s->'logs') with ordinality a(value,ord);
+ foreach legacy in array array['amulet','ring'] loop
+  if gear ? legacy then
+    i:=frontier_private.convert_equipment(gear->legacy); replacement:=i->>'slot';gear:=gear-legacy;
+    -- Even if a new slot already exists, preserve both items, including when bag is full.
+    if gear ? replacement then bag:=bag||jsonb_build_array(i);
+    else gear:=jsonb_set(gear,array[replacement],i,true);end if;
+  end if;
+ end loop;
+ return s||jsonb_build_object('gear',gear,'bag',bag,'logs',logs);
+end $$;
 create or replace function public.frontier_game(action text, payload jsonb, device_token text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
  p frontier_private.players%rowtype; s jsonb; h bytea; c text; nm text; t timestamptz:=clock_timestamp();
  xp int; lv int; sk int; z int; seconds numeric; kills int; rolls int; i int; gearscore int; gear jsonb; bag jsonb; item jsonb; old jsonb; uid text; slot text;
- rate numeric; xp_gain int; loot jsonb:='[]'; peerlist jsonb; boss frontier_private.bosses%rowtype; dungeon int; bossdamage int; n int; bonus int; attack_bonus numeric; guard_bonus numeric; focus_bonus numeric; loot_bonus numeric; set_bonus numeric; unique_bonus numeric;
+ rate numeric; xp_gain int; loot jsonb:='[]'; peerlist jsonb; boss frontier_private.bosses%rowtype; dungeon int; bossdamage int; n int; bonus int; attack_bonus numeric; guard_bonus numeric; focus_bonus numeric; loot_bonus numeric; set_bonus numeric; unique_bonus numeric; contract_rank int; target_kills int; recipe int; fee int; materials int;
 begin
  if device_token is null or device_token !~ '^[a-f0-9]{64}$' then raise exception 'Invalid guest credential';end if;
  h:=sha256(convert_to(device_token,'UTF8'));
@@ -95,7 +119,7 @@ begin
    s:=jsonb_build_object('level',1,'xp',0,'silver',120,'ore',8,'kills',0,'zone',0,'gear',jsonb_build_object('weapon',frontier_private.roll_item(c,1,0,'weapon'),'chest',frontier_private.roll_item(c,1,0,'chest')),'bag','[]'::jsonb,'auto_equip',false,'auto_salvage',false,'salvage_rarity',1,'logs','[]'::jsonb,'talents',jsonb_build_object('attack',0,'guard',0,'focus',0),'points',0,'dungeon',0,'dungeon_runs',0,'boss_wins',0);
    insert into frontier_private.players(device_hash,name,class,state) values(h,nm,c,s) returning * into p;
  end if;
- s:=p.state; c:=p.class; z:=coalesce((s->>'zone')::int,0); lv:=(s->>'level')::int; dungeon:=coalesce((s->>'dungeon')::int,0);
+ s:=frontier_private.convert_inventory(p.state); if not s ? 'contract_rank' then s:=s||jsonb_build_object('contract_rank',0,'contract_base',0,'crafted',0);end if; c:=p.class; z:=coalesce((s->>'zone')::int,0); lv:=(s->>'level')::int; dungeon:=coalesce((s->>'dungeon')::int,0);
  -- Process only time elapsed on the server and only within the active 24-hour hunt.
  if p.hunt_until is not null and p.last_tick<p.hunt_until then
    seconds:=least(86400,greatest(0,extract(epoch from (least(t,p.hunt_until)-p.last_tick))));
@@ -168,6 +192,24 @@ begin
     end if;
     s:=s||jsonb_build_object('gear',gear,'bag',bag);
    end if;
+ elsif action='contract_claim' then
+    contract_rank:=coalesce((s->>'contract_rank')::int,0);
+    target_kills:=least(500,25+contract_rank*15);
+    if (s->>'kills')::int-coalesce((s->>'contract_base')::int,0)<target_kills then raise exception 'Finish the hunt contract first';end if;
+    s:=s||jsonb_build_object('contract_rank',contract_rank+1,'contract_base',coalesce((s->>'contract_base')::int,0)+target_kills,'silver',(s->>'silver')::int+target_kills*8,'ore',(s->>'ore')::int+10+contract_rank);
+ elsif action='craft' then
+    slot:=payload->>'slot';recipe:=coalesce((payload->>'rarity')::int,-1);
+    if slot not in ('weapon','offhand','helmet','chest','legs','boots','gloves','pouch','belt') or recipe not in (2,3,4) then raise exception 'Invalid forge recipe';end if;
+    if lv<(case recipe when 2 then 3 when 3 then 8 else 20 end) then raise exception 'Your level is too low for this recipe';end if;
+    materials:=case recipe when 2 then 25 when 3 then 80 else 240 end;
+    fee:=case recipe when 2 then 150 when 3 then 600 else 2400 end;
+    if (s->>'ore')::int<materials or (s->>'silver')::int<fee then raise exception 'Not enough ore or silver';end if;
+    if jsonb_array_length(s->'bag')>=200 then raise exception 'Inventory full';end if;
+    item:=frontier_private.roll_item(c,lv,recipe,slot);
+    s:=s||jsonb_build_object('ore',(s->>'ore')::int-materials,'silver',(s->>'silver')::int-fee,'crafted',coalesce((s->>'crafted')::int,0)+1,'bag',(s->'bag')||jsonb_build_array(item));
+    loot:=jsonb_build_array(item);
+    s:=jsonb_set(s,'{logs}',(select jsonb_agg(value) from (select value from jsonb_array_elements(loot||(s->'logs')) limit 12) a));
+    s:=frontier_private.manage_bag(s,(s->>'auto_equip')::boolean,false);
  elsif action='talent' then
     slot:=payload->>'stat';if slot in ('attack','guard','focus') and (s->>'points')::int>0 then s:=jsonb_set(s,array['talents',slot],to_jsonb((s->'talents'->>slot)::int+1));s:=jsonb_set(s,'{points}',to_jsonb((s->>'points')::int-1));end if;
  elsif action='boss' then
