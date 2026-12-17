@@ -1,170 +1,90 @@
--- Dedicated Saffron Frontier project; all ownership/loot writes occur through one narrow RPC.
-create schema if not exists frontier_private;
-revoke all on schema frontier_private from public, anon, authenticated;
-create table if not exists frontier_private.players (
-  id uuid primary key default gen_random_uuid(),
-  device_hash bytea not null unique,
-  auth_user uuid unique references auth.users(id),
-  name text not null check(char_length(name) between 3 and 18),
-  class text not null check(class in ('warrior','assassin','deadeye')),
-  state jsonb not null,
-  last_tick timestamptz not null default now(),
-  hunt_until timestamptz,
-  last_seen timestamptz not null default now(),
-  x numeric not null default .5, y numeric not null default .65,
-  created_at timestamptz not null default now()
-);
-alter table frontier_private.players enable row level security;
-revoke all on frontier_private.players from public, anon, authenticated;
-create unique index if not exists frontier_unique_name on frontier_private.players(lower(name));
-create table if not exists frontier_private.bosses (
- zone integer primary key, hp integer not null, max_hp integer not null, cycle integer not null default 1,
- respawn_at timestamptz, updated_at timestamptz not null default now()
-);
-alter table frontier_private.bosses enable row level security;
-revoke all on frontier_private.bosses from public, anon, authenticated;
-insert into frontier_private.bosses(zone,hp,max_hp) values(0,900,900),(1,2200,2200),(2,6000,6000),(3,16000,16000) on conflict do nothing;
--- Slot and roll weights are entirely server-side. Each item has independently rolled attributes.
-create or replace function frontier_private.roll_item(c text, lv int, rarity_override int default null, slot_override text default null)
-returns jsonb language plpgsql volatile set search_path='' as $$
-declare
- slots text[]:=array['weapon','offhand','helmet','chest','legs','boots','gloves','pouch','belt'];
- rr float:=random(); r int; sl text; tier int; base int; score int; aff jsonb:='[]'; attr text; val int; i int; n int;
- names text[]:=array['Worn','Fine','Veteran','Exquisite','Renowned','Heirloom','Masterwork','Anomaly'];
- attrs text[]:=array['Attack','Armor','Critical chance','Attack speed','Stamina','Armor penetration','Loot find','Critical damage','Block','Accuracy','Recovery','Bleed damage'];
- bname text; setname text; icon text; count_aff int; family text; source_name text;
+undefinedcreate table if not exists frontier_private.world_feed(seq bigint generated always as identity primary key,author uuid,nick text,line text,published timestamptz default now());
+alter table frontier_private.world_feed enable row level security;
+revoke all on frontier_private.world_feed from public,anon,authenticated;
+create table if not exists frontier_private.flags(reporter uuid,post bigint,primary key(reporter,post));
+alter table frontier_private.flags enable row level security;
+revoke all on frontier_private.flags from public,anon,authenticated;
+CREATE OR REPLACE FUNCTION frontier_private.adventure(s jsonb, pid uuid, nick text, act text, args jsonb, gain integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare f jsonb:='{"orders":{},"bonds":{},"marks":0,"stage":0,"muted":[],"medals":{},"daily":0,"today":0,"works":[0,0,0,0,0,0,0,0]}'::jsonb||(s->'frontier');
+ m text:=left(trim(coalesce(args->>'message','')),200);idn text:=args->>'npc';bot jsonb;r text;k int;d int;v int;ordr jsonb;hist jsonb;z int:=(s->>'zone')::int;route text;stamp text:=to_char(now() at time zone 'UTC','YYYY-MM-DD');sender text;party jsonb:=coalesce(s->'party','[]');stamp2 timestamptz:=clock_timestamp();it jsonb;
 begin
- r:=coalesce(rarity_override,case when rr<.00001 then 7 when rr<.0002 then 6 when rr<.003 then 5 when rr<.020 then 4 when rr<.080 then 3 when rr<.25 then 2 when rr<.55 then 1 else 0 end);
- sl:=coalesce(slot_override,slots[1+floor(random()*array_length(slots,1))::int]);
- tier:=least(9,1+floor((lv-1)/7.0)::int);
- base:=greatest(1,round((4+lv*1.9)*(1+r*.20)*(0.88+random()*.24))::int);
- icon:=case sl when 'weapon' then case c when 'warrior' then 'sword' when 'assassin' then 'dagger' else 'bow' end when 'offhand' then case c when 'warrior' then 'shield' when 'assassin' then 'dagger' else 'bow' end when 'helmet' then 'helmet' when 'boots' then 'boots' when 'pouch' then 'pouch' when 'belt' then 'belt' else 'armor' end;
- bname:=case sl when 'weapon' then case c when 'warrior' then 'Saber' when 'assassin' then 'Twin Blades' else 'Longbow' end when 'offhand' then case c when 'warrior' then 'Shield' when 'assassin' then 'Parrying Guard' else 'Quiver' end when 'helmet' then 'Helm' when 'chest' then 'Coat' when 'legs' then 'Greaves' when 'boots' then 'Boots' when 'gloves' then 'Gloves' when 'pouch' then 'Utility Pouch' else 'Field Belt' end;
- if sl='weapon' then
-   family:=case c when 'warrior' then (array['Saber','Falchion','Broadsword','Scimitar','Bastard Sword'])[1+floor(random()*5)::int]
-   when 'assassin' then (array['Twin Blades','Dirks','Curved Daggers','Seaxes','Stilettos'])[1+floor(random()*5)::int]
-   else (array['Longbow','Recurve Bow','Composite Bow','Flatbow','Warbow'])[1+floor(random()*5)::int] end;
-   bname:=family;
- elsif sl='chest' then bname:=(array['Coat','Lamellar','Leather Brigandine','Chain Vest','Field Jacket'])[1+floor(random()*5)::int];
- elsif sl='helmet' then bname:=(array['Helm','Barbute','Kettle Helm','Hood','Salet'])[1+floor(random()*5)::int];
- elsif sl='legs' then bname:=(array['Greaves','Leg Guards','Riding Chausses','Hunting Trousers'])[1+floor(random()*4)::int];
- elsif sl='boots' then bname:=(array['Trail Boots','Riding Boots','Field Boots','Marching Shoes'])[1+floor(random()*4)::int];
- elsif sl='gloves' then bname:=(array['Gauntlets','Leather Gloves','Bracers','Hand Guards'])[1+floor(random()*4)::int];
- elsif sl='belt' then bname:=(array['Field Belt','Sword Belt','Travel Belt'])[1+floor(random()*3)::int];
- elsif sl='pouch' then bname:=(array['Utility Pouch','Tool Satchel','Supply Pouch'])[1+floor(random()*3)::int];end if;
- count_aff:=least(8,r+1);
- score:=base*2;
- for i in 1..count_aff loop
-   select x into attr from unnest(attrs) x where not exists(select 1 from jsonb_array_elements(aff) a where a->>'stat'=x) order by random() limit 1;
-   val:=greatest(1,round((1+lv/8.0)*(1+r*.40)*(0.7+random()*.7))::int);
-   aff:=aff||jsonb_build_array(jsonb_build_object('stat',attr,'value',val,'roll',round((45+random()*55)::numeric,0),'grade',1+floor(random()*10)::int));
-   score:=score+val*case when attr in ('Attack','Critical chance','Attack speed','Critical damage') then 4 when attr in ('Armor','Stamina','Block') then 3 else 2 end;
- end loop;
- if r>=4 then setname:=(array['Iron Caravan','Cedar Guard','Sunsteel','Trailwarden'])[1+floor(random()*4)::int]; end if;
- return jsonb_build_object('id',gen_random_uuid(),'slot',sl,'icon',icon,'rarity',r,'level',lv,'tier',tier,'base',base,'quality',least(100,greatest(1,round((base/((4+lv*1.9)*(1+r*.20))-.88)*416)::int)),'score',score,'affixes',aff,'name',case when r>=5 and sl='weapon' then (array['Ironroad','Cedarstrike','Sunbreaker','Frostmarch','Ridgewarden'])[1+floor(random()*5)::int]||' '||bname else names[r+1]||' '||bname end,'family',family,'set',setname,'locked',false,'plus',0,
- 'unique',case when r>=5 then (array['Executioner: +15% finishing damage','Trailblazer: +12% attack speed','Veteran: +18% armor'])[1+floor(random()*3)::int] else null end);
-end $$;
-create or replace function frontier_private.manage_bag(s jsonb, equip_all boolean, salvage_all boolean)
-returns jsonb language plpgsql set search_path='' as $$
-declare gear jsonb:=coalesce(s->'gear','{}'); bag jsonb:=coalesce(s->'bag','[]'); remain jsonb:='[]'; i jsonb; old jsonb; sl text; mats int:=coalesce((s->>'ore')::int,0); salvaged int:=0; log jsonb;
-begin
- if equip_all then
-  for i in select value from jsonb_array_elements(bag) order by (value->>'score')::int desc loop
-   sl:=i->>'slot'; old:=gear->sl;
-   if (i->>'level')::int<=(s->>'level')::int and (old is null or (not coalesce((old->>'locked')::boolean,false) and (i->>'score')::int>(old->>'score')::int)) then
-      if old is not null then remain:=remain||jsonb_build_array(old);end if;
-      gear:=jsonb_set(gear,array[sl],i,true);
-   else remain:=remain||jsonb_build_array(i); end if;
-  end loop;
-  bag:=remain;
+if f->>'day' is distinct from stamp then f:=f||jsonb_build_object('day',stamp,'daily',0,'today',0);end if;
+f:=f||jsonb_build_object('today',(f->>'today')::int+gain);
+if act='world_send' then
+ if m='' or m ~* '(https?://|www[.]|discord[.]gg)' then raise exception 'Enter text without links';end if;
+ if (f->>'posted')::timestamptz>stamp2-interval '5 seconds' then raise exception 'Wait five seconds between messages';end if;
+ insert into frontier_private.world_feed(author,nick,line) values(pid,nick,m);
+ f:=f||jsonb_build_object('posted',stamp2);
+ select value into bot from jsonb_array_elements(frontier_private.npc_roster()) where lower(m) like '%@'||(value->>'id')||'%' limit 1;
+ if bot is not null then insert into frontier_private.world_feed(nick,line) values(bot->>'name',frontier_private.npc_answer(bot,m,nick,(s->>'level')::int,z,false));end if;
+elsif act in ('world_report','world_mute') then
+ select author::text into sender from frontier_private.world_feed where seq=(args->>'post')::bigint and author<>pid;
+ if sender is null then raise exception 'Choose a player';end if;
+ if act='world_report' then insert into frontier_private.flags values(pid,(args->>'post')::bigint) on conflict do nothing;end if;
+ if not (f->'muted') ? sender then f:=jsonb_set(f,'{muted}',(f->'muted')||jsonb_build_array(sender));end if;
+elsif act='world_reset' then f:=jsonb_set(f,'{muted}','[]');
+elsif act in ('npc_chat','dispatch_claim','party_add') then
+ select value into bot from jsonb_array_elements(frontier_private.npc_roster()) where value->>'id'=idn;
+ if bot is null then raise exception 'Unknown companion';end if;
+ ordr:=f->'orders'->idn;v:=coalesce((f->'bonds'->>idn)::int,0);
+ if act='dispatch_claim' then
+  if ordr is null or (ordr->>'until')::timestamptz>stamp2 then raise exception 'Assignment unavailable';end if;
+  k:=(ordr->>'job')::int;d:=(ordr->>'amount')::int;
+  f:=jsonb_set(f,array['materials',k::text],to_jsonb((f->'materials'->>k)::int+d));
+  f:=jsonb_set(f,array['bonds',idn],to_jsonb(v+d));
+  f:=f||jsonb_build_object('orders',(f->'orders')-idn,'marks',(f->>'marks')::int+1+d/20);
+ elsif act='party_add' then if ordr is not null then raise exception 'Companion is away';end if;
+ else
+  m:=lower(m);
+  if m in ('join me','team up','follow me','join my party') then
+   if ordr is not null then r:='I am still on assignment.';
+   elsif party ? idn then r:='I am already with you.';
+   elsif jsonb_array_length(party)>=3 then r:='Your party is full.';
+   else s:=jsonb_set(s,'{party}',party||jsonb_build_array(idn));r:='I joined your party, '||nick||'.';end if;
+  elsif m in ('stand down','leave party','stay') then s:=jsonb_set(s,'{party}',party-idn);r:='Standing down. I can gather supplies now.';
+  elsif m ~ '^(please )?(gather|collect|fetch|bring|mine|go get) ' then
+   select pos::int-1 into k from unnest(array['iron','rivets','trout','cedar','hide','rations','linen','wheat']) with ordinality u(mat,pos) where m like '%'||mat||'%' limit 1;
+   if k is null then r:='Try gather iron or fetch wheat.';
+   elsif ordr is not null then r:='I already have an assignment. Ask for status.';
+   elsif party ? idn then r:='Tell me to stand down first.';
+   else
+   d:=case when m like '%8h%' then 480 when m like '%1h%' then 60 else 10 end;
+   v:=(case d when 480 then 160 when 60 then 36 else 8 end)+least(50,v/100)+case when k%3=(case bot->>'class' when 'warrior' then 0 when 'assassin' then 1 else 2 end) then 6 else 0 end;
+   f:=jsonb_set(f,array['orders',idn],jsonb_build_object('job',k,'amount',v,'until',stamp2+make_interval(mins=>d)));
+   r:='I will bring back '||v||' units in '||d||' minutes.';end if;
+  elsif m ~ '(status|how long|bond)' then r:='Bond rank '||least(50,v/100)||'. '||case when ordr is null then case when party ? idn then 'I am beside you.' else 'Ready for an assignment.' end when (ordr->>'until')::timestamptz<=stamp2 then 'Ready to collect.' else ceil(extract(epoch from ((ordr->>'until')::timestamptz-stamp2))/60)||' minutes remaining.' end;
+  elsif m ~ '(recommend|next goal)' then r:='Your fortress record is '||(f->>'floor')||'. You have '||(f->>'today')||' defeats today. Check the campaign board.';end if;
+  if r is not null then s:=jsonb_set(s,'{npc_chat,-1,reply}',to_jsonb(r));end if;
  end if;
- if salvage_all then
-  remain:='[]';
-  for i in select value from jsonb_array_elements(bag) loop
-    old:=gear->(i->>'slot');
-    if not coalesce((i->>'locked')::boolean,false) and (i->>'rarity')::int<=least(3,coalesce((s->>'salvage_rarity')::int,1)) and old is not null and (old->>'score')::int>=(i->>'score')::int then
-      mats:=mats+2+(i->>'rarity')::int*3; salvaged:=salvaged+1;
-    else remain:=remain||jsonb_build_array(i);end if;
-  end loop;
-  bag:=remain;
- end if;
- return s||jsonb_build_object('gear',gear,'bag',bag,'ore',mats,'last_salvaged',salvaged);
-end $$;
--- Convert jewelry into practical equipment, preserving all item IDs, rolls, rarity and upgrades.
-create or replace function frontier_private.convert_equipment(i jsonb)
-returns jsonb language sql immutable set search_path='' as $$
- select case i->>'slot' when 'amulet' then i||jsonb_build_object('slot','belt','icon','belt','name',replace(i->>'name','Pendant','Field Belt'))
- when 'ring' then i||jsonb_build_object('slot','pouch','icon','pouch','name',replace(i->>'name','Band','Utility Pouch'))
- else i end
-$$;
-create or replace function frontier_private.convert_inventory(s jsonb)
-returns jsonb language plpgsql immutable set search_path='' as $$
-declare gear jsonb:=s->'gear'; bag jsonb; logs jsonb; i jsonb; legacy text; replacement text;
-begin
- if not (gear ?| array['amulet','ring'] or s->'bag' @> '[{"slot":"amulet"}]' or s->'bag' @> '[{"slot":"ring"}]' or s->'logs' @> '[{"slot":"amulet"}]' or s->'logs' @> '[{"slot":"ring"}]') then return s;end if;
- select coalesce(jsonb_agg(frontier_private.convert_equipment(value) order by ord),'[]'::jsonb) into bag from jsonb_array_elements(s->'bag') with ordinality a(value,ord);
- select coalesce(jsonb_agg(frontier_private.convert_equipment(value) order by ord),'[]'::jsonb) into logs from jsonb_array_elements(s->'logs') with ordinality a(value,ord);
- foreach legacy in array array['amulet','ring'] loop
-  if gear ? legacy then
-    i:=frontier_private.convert_equipment(gear->legacy); replacement:=i->>'slot';gear:=gear-legacy;
-    -- Even if a new slot already exists, preserve both items, including when bag is full.
-    if gear ? replacement then bag:=bag||jsonb_build_array(i);
-    else gear:=jsonb_set(gear,array[replacement],i,true);end if;
-  end if;
- end loop;
- return s||jsonb_build_object('gear',gear,'bag',bag,'logs',logs);
-end $$;
--- V4 social realm: private tables accessed only through the token-validated game RPC.
-create table if not exists frontier_private.guilds (
- id uuid primary key default gen_random_uuid(), name text not null check(char_length(name) between 3 and 24),
- founder uuid references frontier_private.players(id), xp bigint not null default 0, boss_hp int not null default 3000,
- boss_cycle int not null default 0, boss_respawn timestamptz, created_at timestamptz not null default now()
-);
-create unique index if not exists frontier_guild_name on frontier_private.guilds(lower(name));
-create table if not exists frontier_private.guild_members (
- player_id uuid primary key references frontier_private.players(id), guild_id uuid not null references frontier_private.guilds(id),
- role text not null default 'member' check(role in ('leader','member')), contribution bigint not null default 0, claimed_cycle int not null default 0, joined_at timestamptz not null default now()
-);
-create index if not exists frontier_guild_roster on frontier_private.guild_members(guild_id);
-create table if not exists frontier_private.guild_messages (
- id bigint generated always as identity primary key, guild_id uuid not null references frontier_private.guilds(id),
- sender text not null, is_ai boolean not null default false, body text not null check(char_length(body) between 1 and 240), sent_at timestamptz not null default now()
-);
-create index if not exists frontier_guild_chat on frontier_private.guild_messages(guild_id,id desc);
-create table if not exists frontier_private.guild_npcs (
- guild_id uuid references frontier_private.guilds(id), npc_id text not null,
- recruited_at timestamptz not null default now(), last_contribution timestamptz not null default now(),
- contribution bigint not null default 0, primary key(guild_id,npc_id)
-);
-alter table frontier_private.guild_npcs enable row level security;
-revoke all on frontier_private.guild_npcs from public,anon,authenticated;
-alter table frontier_private.guilds enable row level security;
-alter table frontier_private.guild_members enable row level security;
-alter table frontier_private.guild_messages enable row level security;
-revoke all on frontier_private.guilds,frontier_private.guild_members,frontier_private.guild_messages from public,anon,authenticated;
--- Named bots are simulated companions, not human accounts. Stable roster, contextual dialogue, party history.
-create or replace function frontier_private.npc_roster()
-returns jsonb language sql immutable set search_path='' as $$
- select '[{"id":"hadi","name":"Hadi","class":"warrior","personality":"Steady defender","level":8},{"id":"omar","name":"Omar","class":"deadeye","personality":"Patient tracker","level":12},{"id":"rayyan","name":"Rayyan","class":"assassin","personality":"Quick-footed scout","level":10},{"id":"bilal","name":"Bilal","class":"warrior","personality":"Helpful smith","level":18},{"id":"zayd","name":"Zayd","class":"deadeye","personality":"Veteran hunter","level":24},{"id":"faris","name":"Faris","class":"assassin","personality":"Competitive duelist","level":28}]'::jsonb
-$$;
-create or replace function frontier_private.npc_answer(npc jsonb, msg text, player_name text, player_level int, zone int, joined boolean)
-returns text language plpgsql immutable set search_path='' as $$
-declare m text:=lower(msg); area text:=(array['Willowvale Meadows','Copperwood Forest','Frostpeak Mountains','Sunstone Desert'])[zone+1];
-begin
- if m ~ '(join|party|team|invite|together|help me)' then return case when joined then 'I am already in your party, '||player_name||'. Let us keep hunting.' else 'I can join your hunt. Use Add to party and I will fight alongside you.' end;
- elsif m ~ '(loot|drop|rare|anomaly|gear|weapon|armor|armour|equip)' then return case npc->>'class' when 'warrior' then 'I prefer sturdy armor and attack bonuses. Lock your most valuable equipment; Anomaly gear is exceptionally rare.' when 'assassin' then 'Fast weapons, critical chance and precision work well. Compare the rolled attributes, not only the rarity.' else 'A good bow and attack speed help. Bosses have exclusive equipment, and the blacksmith can target specific slots.' end;
- elsif m ~ '(where|region|map|travel|hunt|enemy|monster|level)' then return 'We are near '||area||'. At level '||player_level||', check the World map for the strongest region you can enter.';
- elsif m ~ '(guild|clan)' then return 'A guild earns contribution while members hunt. Join one in the Social tab and work together on its captain.';
- elsif m ~ '(boss|dungeon)' then return 'The Ironhold instance awards guaranteed epic equipment. World bosses can drop a named boss-exclusive piece.';
- elsif m ~ '(hello|hi |^hi$|hey|salam|assalamu)' then return 'Peace be with you, '||player_name||'. I am '||(npc->>'name')||', a '||(npc->>'class')||'. What are you working on?';
- elsif m ~ '(thanks|thank you|cheers)' then return 'Glad to help. Good luck with your next hunt!';
- else return case npc->>'id' when 'hadi' then 'I am keeping watch. Ask me about gear, parties, the region or the guild.' when 'faris' then 'Let us improve our builds. Tell me whether you need loot advice or want to hunt together.' else 'I am ready to help with hunting. Ask about loot, dungeons, guilds or joining your party.' end;
- end if;
-end $$;
-create table if not exists frontier_private.stalls(
- id uuid primary key default gen_random_uuid(),seller uuid references frontier_private.players(id), material int not null, price int not null, sold boolean default false);
-alter table frontier_private.stalls enable row level security;
-revoke all on frontier_private.stalls from public,anon,authenticated;
+elsif act='daily_reward' then
+ k:=(f->>'daily')::int;
+ if k>=5 or (f->>'today')::int<(array[10,50,250,1000,5000])[k+1] then raise exception 'Target incomplete';end if;
+ f:=f||jsonb_build_object('daily',k+1,'marks',(f->>'marks')::int+5*(k+1));
+elsif act='route_reward' then
+ route:=z::text||'-'||(f->>'route');k:=1+coalesce((f->'medals'->>route)::int,0);
+ if k>10 or coalesce((f->'journal'->>route)::bigint,0)<25*k*k then raise exception 'Trail milestone incomplete';end if;
+ f:=jsonb_set(f,array['medals',route],to_jsonb(k));f:=f||jsonb_build_object('marks',(f->>'marks')::int+k*3);
+elsif act='workshop' then
+ k:=coalesce((args->>'choice')::int,-1);if k not between 0 and 7 then raise exception 'Invalid workshop';end if;
+ d:=(f->'works'->>k)::int;v:=20*(d+1);
+ if d>=25 or (f->>'marks')::int<2+d or (f->'materials'->>k)::int<v then raise exception 'Check supplies and marks';end if;
+ f:=jsonb_set(f,array['works',k::text],to_jsonb(d+1));f:=jsonb_set(f,array['materials',k::text],to_jsonb((f->'materials'->>k)::int-v));
+ f:=f||jsonb_build_object('marks',(f->>'marks')::int-2-d);
+elsif act='campaign' then
+ k:=(f->>'stage')::int;route:=(k%4)::text||'-'||((k/4)%6)::text;
+ if k>=120 or coalesce((f->'journal'->>route)::int,0)<50*(1+k/24)*(1+k/24) or (f->>'floor')::int<k/6 then raise exception 'Campaign requirements incomplete';end if;
+ if jsonb_array_length(s->'bag')>=200 then raise exception 'Free a slot';end if;
+ it:=frontier_private.roll_item((select class from frontier_private.players where id=pid),(s->>'level')::int,case when k%24=23 then 6 when k%6=5 then 5 else 4 end);
+ s:=jsonb_set(s,'{bag}',(s->'bag')||jsonb_build_array(it));
+ f:=f||jsonb_build_object('stage',k+1,'marks',(f->>'marks')::int+10);
+end if;
+return jsonb_set(s,'{frontier}',f);
+end $function$
+;
 create or replace function public.frontier_game(action text, payload jsonb, device_token text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
@@ -187,6 +107,7 @@ begin
  job:=(ext->>'job')::int;spec:=(ext->>'spec')::int;route:=(ext->>'route')::int;floor_no:=(ext->>'floor')::int;
  fam:=coalesce(s#>>'{gear,weapon,family}',s#>>'{gear,weapon,name}','Unarmed');
  mastery:=least(50,floor(sqrt(coalesce((ext->'mastery'->>fam)::numeric,0)/10))::int);
+ ext:='{"works":[0,0,0,0,0,0,0,0]}'::jsonb||ext;
  kill_before:=(s->>'kills')::int;party:=coalesce(s->'party','[]'::jsonb);npc_progress:=coalesce(s->'npc_progress','{}'::jsonb);
  select * into member_row from frontier_private.guild_members where player_id=p.id;guild_id_v:=member_row.guild_id;
  
@@ -201,15 +122,15 @@ begin
      into attack_bonus,guard_bonus,focus_bonus,loot_bonus from jsonb_each(s->'gear') g cross join lateral jsonb_array_elements(g.value->'affixes') a;
    select coalesce(sum(case when q.n>=6 then .45 when q.n>=4 then .24 when q.n>=2 then .10 else 0 end),0) into set_bonus from (select count(*) n from jsonb_each(s->'gear') where value->>'set' is not null group by value->>'set') q;
    select coalesce(sum(case when value->>'unique' like 'Executioner:%' then .15 when value->>'unique' like 'Trailblazer:%' then .12 when value->>'unique' like 'Veteran:%' then .18 else 0 end),0) into unique_bonus from jsonb_each(s->'gear');
-   rate:=greatest(1.2, (6.5+route*1.6+z*2.5+case when dungeon>0 then 1.5 else 0 end)/(1+gearscore/(180.0+z*300)+attack_bonus/(95+z*45)+guard_bonus/(160+z*50)+focus_bonus/(110+z*40)+set_bonus+unique_bonus+coalesce((s->'talents'->>'attack')::int,0)*.06+coalesce((s->'talents'->>'guard')::int,0)*.035+coalesce((s->'talents'->>'focus')::int,0)*.05+jsonb_array_length(party)*.10+mastery*.015+case when spec=1 then .25 else 0 end+(ext->>'prestige')::int*.04));
+   rate:=greatest(0.85, (6.5+route*1.6+z*2.5+case when dungeon>0 then 1.5 else 0 end)/(1+gearscore/(180.0+z*300)+attack_bonus/(95+z*45)+guard_bonus/(160+z*50)+focus_bonus/(110+z*40)+set_bonus+unique_bonus+coalesce((s->'talents'->>'attack')::int,0)*.06+coalesce((s->'talents'->>'guard')::int,0)*.035+coalesce((s->'talents'->>'focus')::int,0)*.05+jsonb_array_length(party)*.10+mastery*.015+case when spec=1 then .25 else 0 end+(ext->>'prestige')::int*.04+((ext#>>'{works,0}')::int+(ext#>>'{works,1}')::int)*.03));
    kills:=least(12000,floor(seconds/rate)::int);
    if dungeon>0 then kills:=least(kills,12-dungeon);end if;
    if kills>0 then
-     xp_gain:=kills*(11+z*19+route*9+case when spec=2 then 7 else 0 end); xp:=(s->>'xp')::int+xp_gain; bonus:=0;
+     xp_gain:=kills*(11+(ext#>>'{works,2}')::int+(ext#>>'{works,3}')::int+z*19+route*9+case when spec=2 then 7 else 0 end); xp:=(s->>'xp')::int+xp_gain; bonus:=0;
      while xp>=case when lv<15 then 32+lv*19 else 200+lv*lv*3 end and lv<100 loop
         xp:=xp-(case when lv<15 then 32+lv*19 else 200+lv*lv*3 end); lv:=lv+1; bonus:=bonus+1;
      end loop;
-     s:=s||jsonb_build_object('level',lv,'xp',xp,'silver',(s->>'silver')::int+kills*(7+z*8),'ore',(s->>'ore')::int+floor(kills/2.0)::int,'kills',(s->>'kills')::int+kills,'points',(s->>'points')::int+bonus);
+     s:=s||jsonb_build_object('level',lv,'xp',xp,'silver',(s->>'silver')::int+kills*(7+(ext#>>'{works,4}')::int+(ext#>>'{works,5}')::int+z*8),'ore',(s->>'ore')::int+floor(kills/2.0)::int,'kills',(s->>'kills')::int+kills,'points',(s->>'points')::int+bonus);
      bag:=s->'bag';
      -- At most 160 discrete drops per catch-up; surplus kills still grant currency and XP.
      rolls:=least(160,kills);
@@ -234,7 +155,7 @@ begin
  gain:=(s->>'kills')::int-kill_before;
  if gain>0 then
    ext:=jsonb_set(ext,array['mastery',fam],to_jsonb(coalesce((ext->'mastery'->>fam)::bigint,0)+gain));
-   qty:=greatest(0,((s->>'kills')::int/5-kill_before/5))*(1+(ext->'tools'->>job)::int);
+   qty:=greatest(0,((s->>'kills')::int/5-kill_before/5))*(1+(ext->'tools'->>job)::int+((ext#>>'{works,6}')::int+(ext#>>'{works,7}')::int)/5);
    ext:=jsonb_set(ext,array['materials',job::text],to_jsonb((ext->'materials'->>job)::int+qty));
    ext:=jsonb_set(ext,array['skills',job::text],to_jsonb((ext->'skills'->>job)::int+qty));
    ext:=jsonb_set(ext,array['journal',z::text||'-'||route::text],to_jsonb(coalesce((ext->'journal'->>(z::text||'-'||route::text))::bigint,0)+gain));
@@ -415,8 +336,8 @@ begin
       s:=s||jsonb_build_object('boss_last',t,'silver',(s->>'silver')::int+5);
       if boss.hp=0 and jsonb_array_length(s->'bag')<200 then item:=frontier_private.roll_item(c,lv,4);item:=item||jsonb_build_object('name','Ironroad Warden '||(item->>'name'),'source','World boss');s:=s||jsonb_build_object('boss_wins',(s->>'boss_wins')::int+1,'bag',s->'bag'||jsonb_build_array(item));end if;
     end if;
- elsif action not in ('sync','create') then raise exception 'Invalid command';end if;
- s:=jsonb_set(s,'{frontier}',ext);
+ elsif action not in ('sync','create','world_send','world_mute','world_report','world_reset','campaign','route_reward','daily_reward','workshop','dispatch_claim') then raise exception 'Invalid command';end if;
+ s:=frontier_private.adventure(jsonb_set(s,'{frontier}',ext),p.id,p.name,action,payload,gain);
  select coalesce(jsonb_agg(jsonb_build_object('id',o.id,'material',o.material,'price',o.price,'mine',o.seller=p.id,'sold',o.sold)),'[]') into offers from (select * from frontier_private.stalls where seller=p.id or not sold order by (seller=p.id) desc,price limit 30) o;
  select coalesce(jsonb_agg(jsonb_build_object('name',a.name,'floor',a.f)),'[]') into ranks from (select pl.name,(pl.state#>>'{frontier,floor}')::int f from frontier_private.players pl where (pl.state#>>'{frontier,floor}')::int>0 order by f desc limit 10) a;
  update frontier_private.players set state=s,last_tick=p.last_tick,hunt_until=p.hunt_until,last_seen=t,
@@ -439,7 +360,7 @@ begin
      'chat',(select coalesce(jsonb_agg(jsonb_build_object('sender',v.sender,'ai',v.is_ai,'body',v.body,'at',v.sent_at) order by v.id),'[]') from (select * from frontier_private.guild_messages where guild_id=guild_id_v order by id desc limit 30) v)) into guild_info;
  end if;
  select coalesce(jsonb_agg(value||jsonb_build_object('level',least(100,(value->>'level')::int+floor(coalesce((npc_progress->>(value->>'id'))::numeric,0)/100)::int+greatest(0,least(24,floor(extract(epoch from (t-'2026-12-17'::timestamptz))/86400)::int))),'power',40+((value->>'level')::int+floor(coalesce((npc_progress->>(value->>'id'))::numeric,0)/100)::int)*12,'in_party',coalesce(s->'party','[]') ? (value->>'id'))),'[]') into ai_list from jsonb_array_elements(frontier_private.npc_roster());
- return s||jsonb_build_object('name',p.name,'class',p.class,'player_id',p.id,'hunting',coalesce(p.hunt_until>t,false),'hunt_until',p.hunt_until,'server_time',t,'peers',case when (s->>'dungeon')::int>0 then '[]'::jsonb else peerlist end,'boss',jsonb_build_object('hp',boss.hp,'max_hp',boss.max_hp,'respawn_at',boss.respawn_at),'new_loot',loot,'guild',guild_info,'guilds',guild_list,'ai_players',ai_list,'offers',offers,'ranks',ranks,'weapon_mastery',mastery);
+ return s||jsonb_build_object('world',(select coalesce(jsonb_agg(jsonb_build_object('id',f.seq,'name',f.nick,'body',f.line,'ai',f.author is null,'mine',coalesce(f.author=p.id,false),'at',f.published) order by f.seq),'[]') from (select * from frontier_private.world_feed w where w.author is null or not (s#>'{frontier,muted}') ? w.author::text order by seq desc limit 40) f),'name',p.name,'class',p.class,'player_id',p.id,'hunting',coalesce(p.hunt_until>t,false),'hunt_until',p.hunt_until,'server_time',t,'peers',case when (s->>'dungeon')::int>0 then '[]'::jsonb else peerlist end,'boss',jsonb_build_object('hp',boss.hp,'max_hp',boss.max_hp,'respawn_at',boss.respawn_at),'new_loot',loot,'guild',guild_info,'guilds',guild_list,'ai_players',ai_list,'offers',offers,'ranks',ranks,'weapon_mastery',mastery);
 end $$;
 revoke all on function public.frontier_game(text,jsonb,text) from public;
 grant execute on function public.frontier_game(text,jsonb,text) to anon,authenticated;
