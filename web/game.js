@@ -107,7 +107,7 @@ setInterval(()=>{if(state&&!document.hidden){command('sync');updateTime()}},4000
 
 // Isometric visual simulation: time-based movement, animation keyframes, hit reactions and layered weapon art.
 const canvas=$('field'),ctx=canvas.getContext('2d'),art={};const asset=k=>(window.FRONTIER_ASSETS||{})[k]||'assets/'+k;
-for(const k of ['meadow.webp','actors.webp','elite.webp','enemies.webp','enemy-run.webp','armed.webp','armed-elite.webp']){let a=new Image();a.src=asset(k);art[k]=a}
+for(const k of ['meadow.webp','actors.webp','elite.webp','enemies.webp','enemy-run.webp','armed.webp','armed-elite.webp','techniques.webp']){let a=new Image();a.src=asset(k);art[k]=a}
 let W=1,H=1,hero={x:.45,y:.65,dir:1,frame:0,phase:0,attackStart:-1000},monsters=[],effects=[],lastFrame=0,lastHit=0,nextTarget=0,frameStarted=false,animClock=0,attackCount=0,lastSkill=-1;
 let renderScale=1.25,slowFrames=0,frameWindow=0,bgCanvas=null,bgKey='',peerVisuals=new Map(),labelCache=new Map();
 function resetWorld(){
@@ -149,7 +149,13 @@ function drawActor(a,cls,gear,frame,isHero=false,name=''){
  const armed=art[elite?'armed-elite.webp':'armed.webp'];const image=armed?.complete&&armed.naturalWidth?armed:art[elite?'elite.webp':'actors.webp'];
  const x=a.x*W,y=a.y*H,progress=clamp((animClock-(a.attackStart||-1000))/330,0,1),attack=frame===3?Math.sin(progress*Math.PI):0;
  const stride=frame===1||frame===2?Math.sin(a.phase||0):0, lift=Math.abs(stride)*3,dir=a.dir||1;const lunge=isHero&&cls==='assassin'&&lastSkill===1?16:cls==='deadeye'?2:7;
- shadow(x,y,size);sprite(image,frame,row,4,3,x+dir*attack*lunge,y-lift,size,dir,1,1+.025*stride,dir*(stride*.025+attack*.06));
+ shadow(x,y,size);
+ // Each class technique uses its own gripped-weapon pose, with a timed wind-up, strike, and recovery.
+ const techniques=art['techniques.webp'], skill=isHero&&frame===3&&lastSkill>=0;
+ if(skill&&techniques?.complete&&techniques.naturalWidth&&progress>.12&&progress<.92){
+   const poseRow=row+(elite?3:0),motion=lastSkill===1?1.2:.75;
+   sprite(techniques,lastSkill,poseRow,3,6,x+dir*attack*lunge*motion,y-lift-(lastSkill===2?attack*3:0),size,dir,1,1+.018*attack,dir*attack*(cls==='deadeye'?.025:.075));
+ }else sprite(image,skill&&progress<=.12?0:frame,row,4,3,x+dir*attack*lunge,y-lift,size,dir,1,1+.025*stride,dir*(stride*.025+attack*.06));
  label((isHero?'◆ ':'')+name,x,y-size-7,isHero?'#fff2a6':'#b9f5ed');if(isHero)hpBar(x,y+4,size*.65,1,'#80d08c')
 }
 function drawMonster(m,t){
